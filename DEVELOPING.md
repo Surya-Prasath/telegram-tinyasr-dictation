@@ -5,8 +5,8 @@ This guide is for human and AI contributors. Read `README.md` first for supporte
 ## Architecture
 
 1. `app/main.py` runs a persistent Linux daemon, owns the Unix socket and captures PCM via the desktop adapter. A second invocation sends the toggle request. It constructs an engine and a per-session output handler.
-2. `app/config.py` validates the active profile and preferences. Configuration is read at daemon startup. `app/configure_shortcut.py` updates an existing GNOME shortcut separately; it cannot detect all conflicts.
-3. `app/platforms/linux_x11.py` contains current capture, notification, X11 typing and clipboard operations. Shortcut registration, Unix IPC, and daemon locking are still Linux-specific outside this adapter. Windows needs equivalents before the app can run there.
+2. `app/config.py` validates the active profile and preferences. Configuration is read at daemon startup. The X11 hotkey helper owns the configured shortcut only while the daemon is running.
+3. `app/platforms/linux_x11.py` contains current capture, notification, X11 typing and clipboard operations; `hotkey.py` handles X11 shortcut registration. Unix IPC and daemon locking remain Linux-specific. Windows needs equivalents before the app can run there.
 4. `engine/tinyasr/backend.py` wraps TinyASR C API v10 using `ctypes`: load, optional language detection, session push/finish and cleanup. Recognition takes mono 16 kHz float32 PCM. The model is loaded once; sessions are created per dictation.
 5. `app/output.py` handles committed text: `stream`, `complete`, or `clipboard`. Partial recognition events are not typed. Text follows current focus; there is no focus safety guard.
 
@@ -47,6 +47,8 @@ Copy the generated `target/release/libtinyasr.so` to this project's `engine/tiny
 `.github/workflows/build.yml` runs platform-independent tests, builds the pinned native runtime and performs English transcription on Linux, Windows and macOS runners. Artifacts contain native libraries and license only—not the desktop app, installers or models. Workflow syntax and Linux behavior were checked locally; GitHub runners still need an actual execution to establish their results. Keep checksums, upstream revision and test data aligned when updating.
 
 For Windows support, first replace or abstract the Unix-only `fcntl`, Unix socket and GNOME setup, then implement and test microphone, hotkey, text injection, clipboard, notifications and startup integration. Avoid hardcoded Linux commands in shared layers. macOS requires analogous platform work and permissions. Add automated tests where possible and record manual desktop testing; a successful native engine build does not prove desktop functionality.
+
+Notification duration policy is shared in `app/notifications.py`: stop warnings target one second, ordinary status 1.2 seconds and errors four seconds. A future Windows adapter must implement delivery and replacement of stale notifications, use this policy where the OS permits it, and be tested on Windows. Windows notification APIs may enforce their own display durations; do not claim exact timing until verified. No Windows notification adapter currently exists.
 
 ### Windows verification
 

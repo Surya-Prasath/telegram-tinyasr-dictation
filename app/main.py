@@ -8,11 +8,12 @@ import subprocess
 import sys
 import threading
 import platform
+import time
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 from engine.tinyasr.backend import Engine
-from app.output import MODES, Output
+from app.output import MODES, Output, WindowWriter
 from app.config import load_config
 if platform.system() != 'Linux':
     raise SystemExit('Desktop integration currently supports Linux/X11 only; Windows and macOS adapters are not implemented yet.')
@@ -57,8 +58,8 @@ def daemon():
                                 profile['detection_candidates'], profile['threads'])
     recording = None
     thread = None
-    def run_session(rec, session):
-        output = Output(output_mode, punctuation=config.get('punctuation', 'model'))
+    def run_session(rec, session, writer, focus_stop):
+        output = Output(output_mode, punctuation=config.get('punctuation', 'model'), writer=writer)
         pending = bytearray()
         def events(raw):
             if not raw:
@@ -94,15 +95,21 @@ def daemon():
                     events(engine.push(session, bytes(pending)))
             if session is not None:
                 events(engine.finish(session))
-            if not output.finish():
+            if focus_stop.is_set():
+                notify('TinyASR stopped', 'Window changed; listening stopped. Uninserted text was discarded.')
+            elif not output.finish():
                 notify('TinyASR', 'No speech detected.')
             elif output_mode == 'clipboard':
                 notify('TinyASR', 'Transcription copied to clipboard.')
+            elif writer and writer.pending:
+                notify('TinyASR stopped', 'Window changed; listening stopped. Uninserted text was discarded.')
             else:
                 notify('TinyASR', 'Dictation finished.')
         except Exception as exc:
             notify('TinyASR error', str(exc)[:200])
         finally:
+            if writer:
+                writer.close()
             if session is not None:
                 engine.free_session(session)
             rec.stdout.close()
@@ -114,13 +121,23 @@ def daemon():
         server.bind(str(SOCKET))
         os.chmod(SOCKET, 0o600)
         server.listen(4)
+        hotkey = desktop.start_hotkey(config.get('shortcut', '<Control>space'))
+        if hotkey.stdout.readline().strip() != 'READY':
+            reason = hotkey.stderr.read().strip() or 'Unknown hotkey error'
+            raise RuntimeError(reason)
+        def watch_hotkey():
+            for line in hotkey.stdout:
+                if line.strip() == 'TOGGLE':
+                    toggle()
+            notify('TinyASR error', 'Shortcut listener stopped; restart the application.')
+        threading.Thread(target=watch_hotkey, daemon=True).start()
         indicator_status('ready')
         notify('TinyASR', 'Streaming model ready.')
         while True:
             conn, _ = server.accept()
             with conn:
                 conn.recv(32)
-                if recording is not None:
+                if recording is not None and recording.poll() is None:
                     recording.terminate()
                     recording = None
                     indicator_status('finishing')
@@ -129,17 +146,45 @@ def daemon():
                     notify('TinyASR', 'Still finishing the previous transcription.')
                 else:
                     try:
+                        writer = WindowWriter(desktop)
+                    except Exception as exc:
+                        notify('TinyASR error', str(exc))
+                        continue
+                    try:
                         session = None if auto else engine.new_session()
                     except Exception as exc:
+                        if writer:
+                            writer.guard.close()
                         notify('TinyASR error', str(exc))
                         continue
                     try:
                         recording = desktop.capture(config.get('microphone', 'default'))
                     except Exception:
+                        if writer:
+                            writer.guard.close()
                         if session is not None:
                             engine.free_session(session)
                         raise
-                    thread = threading.Thread(target=run_session, args=(recording, session), daemon=True)
+                    current_recording = recording
+                    focus_stop = threading.Event()
+                    if writer:
+                        def monitor_window():
+                            while current_recording.poll() is None:
+                                try:
+                                    if writer.guard.changed():
+                                        focus_stop.set()
+                                        current_recording.terminate()
+                                        indicator_status('finishing')
+                                        notify('TinyASR stopped', 'Window changed; listening stopped.')
+                                        return
+                                except Exception:
+                                    focus_stop.set()
+                                    if current_recording.poll() is None:
+                                        current_recording.terminate()
+                                    return
+                                time.sleep(0.1)
+                        threading.Thread(target=monitor_window, daemon=True).start()
+                    thread = threading.Thread(target=run_session, args=(recording, session, writer, focus_stop), daemon=True)
                     thread.start()
                     indicator_status('listening')
                     notify('TinyASR', 'Listening and transcribing — press your shortcut again to stop.')
