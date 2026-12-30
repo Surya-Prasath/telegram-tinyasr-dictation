@@ -1,0 +1,74 @@
+name: Test and build native engine
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run platform-independent tests
+        run: python -m unittest discover -s tests -v
+      - name: Check Python syntax
+        run: python -m compileall -q app engine tests
+      - uses: actions/checkout@v4
+        with:
+          repository: dkaraush/tinyasr
+          ref: c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+          path: upstream-tinyasr
+          sparse-checkout: |
+            src
+            include
+            Cargo.toml
+            LICENSE
+          sparse-checkout-cone-mode: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build TinyASR C API shared library
+        working-directory: upstream-tinyasr
+        run: cargo rustc --release --features c-api --lib -- --crate-type cdylib
+      - name: Collect native library
+        shell: python
+        run: |
+          import pathlib, shutil, sys
+          root = pathlib.Path('upstream-tinyasr/target/release/deps')
+          patterns = {'linux': 'libtinyasr-*.so', 'darwin': 'libtinyasr-*.dylib', 'win32': 'tinyasr-*.dll'}
+          files = list(root.glob(patterns[sys.platform]))
+          if len(files) != 1:
+              raise SystemExit(f'Expected one native library, found: {files}')
+          output = pathlib.Path('artifact')
+          output.mkdir(exist_ok=True)
+          shutil.copy2(files[0], output / {'linux': 'libtinyasr.so', 'darwin': 'libtinyasr.dylib', 'win32': 'tinyasr.dll'}[sys.platform])
+          shutil.copy2('upstream-tinyasr/LICENSE', output / 'LICENSE')
+      - name: Smoke-test native API
+        shell: python
+        run: |
+          import ctypes, pathlib, sys
+          name = {'linux': 'libtinyasr.so', 'darwin': 'libtinyasr.dylib', 'win32': 'tinyasr.dll'}[sys.platform]
+          lib = ctypes.CDLL(str((pathlib.Path('artifact') / name).resolve()))
+          lib.tinyasr_version.restype = ctypes.c_uint32
+          assert lib.tinyasr_version() == 10, 'Unsupported TinyASR API version'
+      - name: Test English model transcription
+        shell: python
+        run: |
+          import pathlib, subprocess, sys
+          name = {'linux': 'libtinyasr.so', 'darwin': 'libtinyasr.dylib', 'win32': 'tinyasr.dll'}[sys.platform]
+          subprocess.run([sys.executable, 'tests/ci_smoke.py', str(pathlib.Path('artifact') / name)], check=True)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinyasr-runtime-${{ matrix.os }}
+          path: artifact/
+          if-no-files-found: error

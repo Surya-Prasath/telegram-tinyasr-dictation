@@ -1,0 +1,23 @@
+{
+  "active_profile": "english",
+  "output_mode": "stream",
+  "microphone": "default",
+  "shortcut": "<Control>space",
+  "punctuation": "model",
+  "notifications": "all",
+  "profiles": {
+    "english": {
+      "engine": "tinyasr",
+      "library": "engine/tinyasr/libtinyasr.so",
+      "model": "models/en-ru-uk.tzf.gz",
+      "vad": "models/silero_vad.onnx.gz",
+      "language": "en",
+      "language_mode": "fixed",
+      "detection_model": "models/tinylid.bin.gz",
+      "detection_candidates": ["en", "ru", "uk"],
+      "detection_seconds": 3,
+      "threads": 4,
+      "beam": 4
+    }
+  }
+}

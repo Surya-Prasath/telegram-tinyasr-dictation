@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+engine/tinyasr/*.so
+engine/tinyasr/*.dll
+engine/tinyasr/*.dylib
+models/*.gz
+upstream-tinyasr/
