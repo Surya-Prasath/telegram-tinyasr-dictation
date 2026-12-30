@@ -36,10 +36,11 @@ git -C tinyasr-upstream sparse-checkout init --no-cone
 git -C tinyasr-upstream sparse-checkout set src include Cargo.toml LICENSE
 git -C tinyasr-upstream checkout c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 cd tinyasr-upstream
-cargo rustc --release --features c-api --lib -- --crate-type cdylib
+python3 -c 'from pathlib import Path; p = Path("Cargo.toml"); s = p.read_text(); assert "crate-type = [\"rlib\", \"staticlib\"]" in s; p.write_text(s.replace("crate-type = [\"rlib\", \"staticlib\"]", "crate-type = [\"rlib\", \"staticlib\", \"cdylib\"]"))'
+cargo build --release --features c-api --lib
 ```
 
-Copy the generated `target/release/deps/libtinyasr-*.so` to this project's `engine/tinyasr/libtinyasr.so`. Build for the target architecture; the generated name is hashed. Check the upstream license and model compatibility. The adapter rejects APIs other than v10. Updating the pinned revision can require adapter changes, new tests, and updated model compatibility checks. Don't silently replace a user's runtime or models.
+Copy the generated `target/release/libtinyasr.so` to this project's `engine/tinyasr/libtinyasr.so`. Build for the target architecture. Check the upstream license and model compatibility. The adapter rejects APIs other than v10. Updating the pinned revision can require adapter changes, new tests, and updated model compatibility checks. Don't silently replace a user's runtime or models.
 
 ## CI and platform work
 
